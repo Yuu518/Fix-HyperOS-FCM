@@ -1,5 +1,6 @@
 package io.github.Yuu518.fixhyperosfcm;
 
+import android.app.Application;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -25,17 +26,35 @@ public final class MainHook extends XposedModule {
         void install() throws ReflectiveOperationException;
     }
 
-    private volatile ClassLoader systemLoader;
+    private volatile ClassLoader processLoader;
 
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
-        systemLoader = param.getClassLoader();
-        install(systemLoader);
+        processLoader = param.getClassLoader();
+        install(processLoader);
+    }
+
+    @Override
+    public void onPackageReady(PackageReadyParam param) {
+        if (param.isFirstPackage() && SystemUiHook.PACKAGE.equals(param.getPackageName())
+                && SystemUiHook.PACKAGE.equals(Application.getProcessName())) {
+            processLoader = param.getClassLoader();
+            installSystemUi(processLoader);
+        }
+    }
+
+    private Set<String> installSystemUi(ClassLoader loader) {
+        try {
+            return new SystemUiHook(this, loader).install();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError | HookFailedError error) {
+            log(Log.ERROR, TAG, "Unable to install SystemUI hooks", error);
+            return Set.of();
+        }
     }
 
     @Override
     public boolean onHotReloading(HotReloadingParam param) {
-        ClassLoader loader = systemLoader;
+        ClassLoader loader = processLoader;
         if (loader == null) {
             return false;
         }
@@ -50,10 +69,11 @@ public final class MainHook extends XposedModule {
         try {
             ClassLoader loader = resolveLoader(param.getSavedInstanceState(), oldHandles);
             if (loader == null) {
-                log(Log.ERROR, TAG, "Hot reload has no system class loader; reboot to restore hooks");
+                log(Log.ERROR, TAG, "Hot reload has no class loader; reboot to restore hooks");
             } else {
-                systemLoader = loader;
-                installed = install(loader);
+                processLoader = loader;
+                installed = SystemUiHook.PACKAGE.equals(Application.getProcessName())
+                        ? installSystemUi(loader) : install(loader);
             }
         } finally {
             int removed = removeStale(oldHandles, installed);
