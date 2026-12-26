@@ -17,6 +17,7 @@
 | `AurogonImmobulusMode.triggerQuickFreeze` | GMS 被解冻后熄屏 5 秒再次冻结 | 对 GMS 跳过 |
 | `GreezeManagerService.updateGmsNetStatus` | 省电与电池探测到 Google 不可达时启用 GMS 限制 | 始终按「不限制」处理 |
 | `DomesticPolicyManager.deferBroadcast` | 熄屏时延迟 GCM 心跳、重连、连接状态广播 | 不再延迟 |
+| `power.ListAppsManager.isInCloudWhiteList` | 熄屏且未充电时，电源管理策略可将 GMS 列为冻结对象 | 仅对 GMS 返回白名单命中，不修改系统名单 |
 
 ## 保留的限制
 
@@ -39,7 +40,7 @@
 adb logcat -s HyperOSFCM
 ```
 
-正常时会看到 `Installed 5/5 hooks`。熄屏 30 秒后执行下面的命令，不应再出现 `gmsUids size` 的日志：
+正常时会看到 `Installed 6/6 hooks`。熄屏 30 秒后执行下面的命令，不应再出现 `gmsUids size` 的日志：
 
 ```sh
 adb logcat -d | grep triggerGMSLimitAction

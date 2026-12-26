@@ -11,13 +11,15 @@ final class FcmPolicy {
     static final String ID_QUICK_FREEZE = "greeze.quickFreeze";
     static final String ID_GMS_NET_STATUS = "greeze.gmsNetStatus";
     static final String ID_DEFER_BROADCAST = "greeze.deferBroadcast";
+    static final String ID_POWER_WHITE_LIST = "greeze.powerWhiteList";
 
     static final List<String> HOOK_IDS = List.of(
             ID_ALLOW_BROADCAST,
             ID_GMS_LIMIT,
             ID_QUICK_FREEZE,
             ID_GMS_NET_STATUS,
-            ID_DEFER_BROADCAST);
+            ID_DEFER_BROADCAST,
+            ID_POWER_WHITE_LIST);
 
     static final String GMS_PACKAGE = "com.google.android.gms";
     static final String PUSH_ACTION = "com.google.android.c2dm.intent.RECEIVE";

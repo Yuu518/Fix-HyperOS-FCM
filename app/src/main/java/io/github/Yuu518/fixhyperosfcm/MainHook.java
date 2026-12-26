@@ -1,7 +1,10 @@
 package io.github.Yuu518.fixhyperosfcm;
 
+import android.content.pm.PackageManager;
+import android.os.SystemClock;
 import android.util.Log;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -16,6 +19,7 @@ public final class MainHook extends XposedModule {
     private static final String GREEZE_SERVICE = "com.miui.server.greeze.GreezeManagerService";
     private static final String IMMOBULUS_MODE = "com.miui.server.greeze.AurogonImmobulusMode";
     private static final String DOMESTIC_POLICY = "com.miui.server.greeze.DomesticPolicyManager";
+    private static final String LIST_APPS_MANAGER = "com.miui.server.greeze.power.ListAppsManager";
 
     private interface Installer {
         void install() throws ReflectiveOperationException;
@@ -99,6 +103,7 @@ public final class MainHook extends XposedModule {
         attempt(installed, FcmPolicy.ID_QUICK_FREEZE, () -> installQuickFreeze(loader));
         attempt(installed, FcmPolicy.ID_GMS_NET_STATUS, () -> installGmsNetStatus(loader));
         attempt(installed, FcmPolicy.ID_DEFER_BROADCAST, () -> installDeferBroadcast(loader));
+        attempt(installed, FcmPolicy.ID_POWER_WHITE_LIST, () -> installPowerWhiteList(loader));
         log(Log.INFO, TAG, "Installed " + installed.size() + "/" + FcmPolicy.HOOK_IDS.size()
                 + " hooks " + installed);
         return installed;
@@ -127,11 +132,37 @@ public final class MainHook extends XposedModule {
 
     private void installQuickFreeze(ClassLoader loader) throws ReflectiveOperationException {
         Method method = find(loader, IMMOBULUS_MODE, "triggerQuickFreeze", int.class, int.class);
+        Field packageManager = findPackageManager(method.getDeclaringClass());
         Method packageName = find(loader, IMMOBULUS_MODE, "getPackageNameFromUid", int.class);
+        GmsAppIdCache cache = new GmsAppIdCache();
         hook(method).setId(FcmPolicy.ID_QUICK_FREEZE).intercept(chain -> {
-            Object name = packageName.invoke(chain.getThisObject(), chain.getArg(0));
-            return FcmPolicy.isGmsPackage((String) name) ? null : chain.proceed();
+            int uid = (int) chain.getArg(0);
+            boolean gms = cache.matches(uid, SystemClock.elapsedRealtime(),
+                    () -> resolveGmsUid(chain.getThisObject(), uid, packageManager, packageName));
+            return gms ? null : chain.proceed();
         });
+    }
+
+    private static Field findPackageManager(Class<?> mode) {
+        try {
+            Field field = mode.getDeclaredField("mPm");
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException | SecurityException ignored) {
+            return null;
+        }
+    }
+
+    private static int resolveGmsUid(Object mode, int uid, Field packageManager, Method packageName)
+            throws ReflectiveOperationException {
+        try {
+            if (packageManager != null && packageManager.get(mode) instanceof PackageManager pm) {
+                return pm.getPackageUid(FcmPolicy.GMS_PACKAGE, 0);
+            }
+        } catch (PackageManager.NameNotFoundException | SecurityException | IllegalAccessException ignored) {
+        }
+        String name = (String) packageName.invoke(mode, uid);
+        return FcmPolicy.isGmsPackage(name) ? uid : -1;
     }
 
     private void installGmsNetStatus(ClassLoader loader) throws ReflectiveOperationException {
@@ -144,6 +175,12 @@ public final class MainHook extends XposedModule {
         Method method = find(loader, DOMESTIC_POLICY, "deferBroadcast", String.class);
         hook(method).setId(FcmPolicy.ID_DEFER_BROADCAST).intercept(chain ->
                 FcmPolicy.isGcmConnectionAction((String) chain.getArg(0)) ? Boolean.FALSE : chain.proceed());
+    }
+
+    private void installPowerWhiteList(ClassLoader loader) throws ReflectiveOperationException {
+        Method method = find(loader, LIST_APPS_MANAGER, "isInCloudWhiteList", String.class);
+        hook(method).setId(FcmPolicy.ID_POWER_WHITE_LIST).intercept(chain ->
+                FcmPolicy.isGmsPackage((String) chain.getArg(0)) ? Boolean.TRUE : chain.proceed());
     }
 
     private static Method find(ClassLoader loader, String className, String name, Class<?>... parameters)
