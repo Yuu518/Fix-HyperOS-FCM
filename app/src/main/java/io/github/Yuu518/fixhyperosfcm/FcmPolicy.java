@@ -1,5 +1,7 @@
 package io.github.Yuu518.fixhyperosfcm;
 
+import android.content.pm.ApplicationInfo;
+
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,6 +14,9 @@ final class FcmPolicy {
     static final String ID_GMS_NET_STATUS = "greeze.gmsNetStatus";
     static final String ID_DEFER_BROADCAST = "greeze.deferBroadcast";
     static final String ID_POWER_WHITE_LIST = "greeze.powerWhiteList";
+    static final String ID_SWIPE_CLEAN = "fcm.swipeClean";
+    static final String ID_COLD_BROADCAST = "fcm.coldBroadcast";
+    static final String ID_AUTO_START = "fcm.autoStart";
 
     static final List<String> HOOK_IDS = List.of(
             ID_ALLOW_BROADCAST,
@@ -19,10 +24,15 @@ final class FcmPolicy {
             ID_QUICK_FREEZE,
             ID_GMS_NET_STATUS,
             ID_DEFER_BROADCAST,
-            ID_POWER_WHITE_LIST);
+            ID_POWER_WHITE_LIST,
+            ID_SWIPE_CLEAN,
+            ID_COLD_BROADCAST,
+            ID_AUTO_START);
 
     static final String GMS_PACKAGE = "com.google.android.gms";
     static final String PUSH_ACTION = "com.google.android.c2dm.intent.RECEIVE";
+    static final String SEND_PERMISSION = "com.google.android.c2dm.permission.SEND";
+    static final String MESSAGING_EVENT = "com.google.firebase.MESSAGING_EVENT";
 
     private static final Set<String> GCM_CONNECTION_ACTIONS = Set.of(
             "com.google.android.intent.action.GCM_RECONNECT",
@@ -47,6 +57,28 @@ final class FcmPolicy {
 
     static boolean isGmsPackage(String packageName) {
         return GMS_PACKAGE.equals(packageName);
+    }
+
+    static boolean isSwipeClean(int policy, String reason, boolean allowForceStop, String source) {
+        return allowForceStop && policy == 7 && "SwipeUpClean".equals(reason)
+                && "ProcessSceneCleaner".equals(source);
+    }
+
+    static boolean isPushReceiver(boolean enabled, boolean exported, String permission) {
+        return enabled && exported && SEND_PERMISSION.equals(permission);
+    }
+
+    static boolean isAvailable(boolean enabled, int flags) {
+        int excluded = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                | ApplicationInfo.FLAG_STOPPED | ApplicationInfo.FLAG_SUSPENDED;
+        return enabled && (flags & (excluded | ApplicationInfo.FLAG_INSTALLED)) == ApplicationInfo.FLAG_INSTALLED;
+    }
+
+    static boolean isTargetedPush(String caller, String target, String receiver,
+                                  int userId, int callerUid, int receiverUid) {
+        return isGmsPackage(caller) && target != null && !target.isEmpty() && target.equals(receiver)
+                && userId >= 0 && callerUid >= 0 && receiverUid >= 0 && callerUid != receiverUid
+                && callerUid / 100_000 == userId && receiverUid / 100_000 == userId;
     }
 
     static Set<String> staleIds(Collection<String> oldIds, Collection<String> installedIds) {

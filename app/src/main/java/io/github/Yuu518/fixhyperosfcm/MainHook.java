@@ -124,6 +124,10 @@ public final class MainHook extends XposedModule {
         attempt(installed, FcmPolicy.ID_GMS_NET_STATUS, () -> installGmsNetStatus(loader));
         attempt(installed, FcmPolicy.ID_DEFER_BROADCAST, () -> installDeferBroadcast(loader));
         attempt(installed, FcmPolicy.ID_POWER_WHITE_LIST, () -> installPowerWhiteList(loader));
+        ColdStartHook coldStart = new ColdStartHook(this, loader);
+        attempt(installed, FcmPolicy.ID_SWIPE_CLEAN, coldStart::installSwipeClean);
+        attempt(installed, FcmPolicy.ID_COLD_BROADCAST, coldStart::installColdBroadcast);
+        attempt(installed, FcmPolicy.ID_AUTO_START, coldStart::installAutoStart);
         log(Log.INFO, TAG, "Installed " + installed.size() + "/" + FcmPolicy.HOOK_IDS.size()
                 + " hooks " + installed);
         return installed;

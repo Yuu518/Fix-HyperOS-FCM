@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import android.content.pm.ApplicationInfo;
+
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -15,6 +17,53 @@ class FcmPolicyTest {
     @Test
     void hookIdsAreUnique() {
         assertEquals(FcmPolicy.HOOK_IDS.size(), new HashSet<>(FcmPolicy.HOOK_IDS).size());
+    }
+
+    @Test
+    void onlySingleTaskSwipeCanDowngradeForceStop() {
+        assertTrue(FcmPolicy.isSwipeClean(7, "SwipeUpClean", true, "ProcessSceneCleaner"));
+        assertFalse(FcmPolicy.isSwipeClean(7, "SwipeUpClean", false, "ProcessSceneCleaner"));
+        assertFalse(FcmPolicy.isSwipeClean(1, "SwipeUpClean", true, "ProcessSceneCleaner"));
+        assertFalse(FcmPolicy.isSwipeClean(7, "ForceClean", true, "ProcessSceneCleaner"));
+        assertFalse(FcmPolicy.isSwipeClean(7, "SwipeUpClean", true, "ProcessManagerService"));
+        assertFalse(FcmPolicy.isSwipeClean(7, null, true, null));
+    }
+
+    @Test
+    void onlyEnabledExportedReceiversWithSendPermissionQualify() {
+        String permission = "com.google.android.c2dm.permission.SEND";
+        assertTrue(FcmPolicy.isPushReceiver(true, true, permission));
+        assertFalse(FcmPolicy.isPushReceiver(false, true, permission));
+        assertFalse(FcmPolicy.isPushReceiver(true, false, permission));
+        assertFalse(FcmPolicy.isPushReceiver(true, true, null));
+        assertFalse(FcmPolicy.isPushReceiver(true, true, "com.google.android.c2dm.permission.RECEIVE"));
+    }
+
+    @Test
+    void stoppedDisabledSuspendedAndSystemAppsAreExcluded() {
+        int installed = ApplicationInfo.FLAG_INSTALLED;
+        assertTrue(FcmPolicy.isAvailable(true, installed | ApplicationInfo.FLAG_HAS_CODE));
+        assertFalse(FcmPolicy.isAvailable(false, installed));
+        assertFalse(FcmPolicy.isAvailable(true, 0));
+        assertFalse(FcmPolicy.isAvailable(true, installed | ApplicationInfo.FLAG_STOPPED));
+        assertFalse(FcmPolicy.isAvailable(true, installed | ApplicationInfo.FLAG_SUSPENDED));
+        assertFalse(FcmPolicy.isAvailable(true, installed | ApplicationInfo.FLAG_SYSTEM));
+        assertFalse(FcmPolicy.isAvailable(true, installed | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP));
+    }
+
+    @Test
+    void pushMustTargetTheResolvedPackageFromGmsInTheSameUser() {
+        String gms = FcmPolicy.GMS_PACKAGE;
+        assertTrue(FcmPolicy.isTargetedPush(gms, "app", "app", 0, 10273, 10300));
+        assertTrue(FcmPolicy.isTargetedPush(gms, "app", "app", 10, 1010273, 1010300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "app", 10, 10273, 1010300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "app", 0, 10273, 1010300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "app", -1, 10273, 10300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "app", 0, -1, 10300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "app", 0, 10273, 10273));
+        assertFalse(FcmPolicy.isTargetedPush("com.google.android.gsf", "app", "app", 0, 10273, 10300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, null, "app", 0, 10273, 10300));
+        assertFalse(FcmPolicy.isTargetedPush(gms, "app", "other", 0, 10273, 10300));
     }
 
     @Test
