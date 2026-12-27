@@ -59,7 +59,7 @@ final class ColdStartHook {
         module.hook(method).setId(id).setPriority(XposedInterface.PRIORITY_LOWEST).intercept(hooker);
     }
 
-    private static <T> Object proceedScoped(Chain chain, ThreadLocal<T> scope, T value) throws Throwable {
+    static <T> Object proceedScoped(Chain chain, ThreadLocal<T> scope, T value) throws Throwable {
         T previous = scope.get();
         if (previous == null && value == null) {
             return chain.proceed();
@@ -234,16 +234,18 @@ final class ColdStartHook {
 
     private static Delivery delivery(Chain chain, Intent intent, String caller, int uid, int user) {
         ResolveInfo receiver = (ResolveInfo) chain.getArg(2);
+        return isPushDelivery(intent, caller, uid, user, receiver)
+                ? new Delivery(chain.getThisObject(), intent, receiver, uid) : null;
+    }
+
+    static boolean isPushDelivery(Intent intent, String caller, int uid, int user, ResolveInfo receiver) {
         ActivityInfo activity = receiver == null ? null : receiver.activityInfo;
-        if (activity == null || activity.applicationInfo == null || activity.name == null
-                || intent.getComponent() != null || intent.getSelector() != null
-                || (intent.getFlags() & Intent.FLAG_INCLUDE_STOPPED_PACKAGES) != 0
-                || !FcmPolicy.isPushReceiver(activity.enabled, activity.exported, activity.permission)
-                || !FcmPolicy.isTargetedPush(caller, intent.getPackage(), activity.packageName,
-                        user, uid, activity.applicationInfo.uid)) {
-            return null;
-        }
-        return new Delivery(chain.getThisObject(), intent, receiver, uid);
+        return activity != null && activity.applicationInfo != null && activity.name != null
+                && intent.getComponent() == null && intent.getSelector() == null
+                && (intent.getFlags() & Intent.FLAG_INCLUDE_STOPPED_PACKAGES) == 0
+                && FcmPolicy.isPushReceiver(activity.enabled, activity.exported, activity.permission)
+                && FcmPolicy.isTargetedPush(caller, intent.getPackage(), activity.packageName,
+                        user, uid, activity.applicationInfo.uid);
     }
 
     void installAutoStart() throws ReflectiveOperationException {
@@ -270,7 +272,7 @@ final class ColdStartHook {
         });
     }
 
-    private static PackageManager packages(Context context, UserHandle user) throws ReflectiveOperationException {
+    static PackageManager packages(Context context, UserHandle user) throws ReflectiveOperationException {
         if (!user.equals(android.os.Process.myUserHandle())) {
             Method asUser = Context.class.getDeclaredMethod("createContextAsUser", UserHandle.class, int.class);
             context = (Context) asUser.invoke(context, user, 0);
@@ -290,8 +292,7 @@ final class ColdStartHook {
             receiver = delivery.receiver().activityInfo.name;
             if (receiver == null || !name.equals(delivery.intent().getPackage())
                     || !FcmPolicy.isPushAction(delivery.intent().getAction())
-                    || pm.getPackageUid(FcmPolicy.GMS_PACKAGE, 0) != delivery.callerUid()
-                    || !granted(pm, FcmPolicy.GMS_PACKAGE, FcmPolicy.SEND_PERMISSION)) {
+                    || !isGmsSender(pm, delivery.callerUid())) {
                 return false;
             }
         }
@@ -302,6 +303,11 @@ final class ColdStartHook {
         ApplicationInfo fresh = delivery == null ? app : pm.getApplicationInfo(name, APP);
         return fresh.uid == app.uid && FcmPolicy.isAvailable(fresh.enabled, fresh.flags)
                 && Boolean.FALSE.equals(ApplicationInfo.class.getDeclaredMethod("isNotLaunched").invoke(fresh));
+    }
+
+    static boolean isGmsSender(PackageManager pm, int uid) throws PackageManager.NameNotFoundException {
+        return pm.getPackageUid(FcmPolicy.GMS_PACKAGE, 0) == uid
+                && granted(pm, FcmPolicy.GMS_PACKAGE, FcmPolicy.SEND_PERMISSION);
     }
 
     private static boolean granted(PackageManager pm, String name, String permission) {

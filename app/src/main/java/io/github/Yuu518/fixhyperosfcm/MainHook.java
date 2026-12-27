@@ -130,6 +130,16 @@ public final class MainHook extends XposedModule {
         attempt(installed, FcmPolicy.ID_PRE_START, coldStart::installPreStart);
         attempt(installed, FcmPolicy.ID_COLD_BROADCAST, coldStart::installColdBroadcast);
         attempt(installed, FcmPolicy.ID_AUTO_START, coldStart::installAutoStart);
+        FreezeHook freeze = new FreezeHook(this, loader);
+        attempt(installed, FcmPolicy.ID_PUSH_DISPATCH, freeze::installDispatch);
+        if (installed.contains(FcmPolicy.ID_PUSH_DISPATCH)) {
+            attempt(installed, FcmPolicy.ID_FREEZE_TIME, freeze::installFreezeTime);
+            if (installed.contains(FcmPolicy.ID_FREEZE_TIME)) {
+                attempt(installed, FcmPolicy.ID_DELAYED_FREEZE, freeze::installDelayedFreeze);
+            }
+            attempt(installed, FcmPolicy.ID_FREEZE_CONDITION, freeze::installFreezeCondition);
+            attempt(installed, FcmPolicy.ID_FREEZE_STATUS, freeze::installFreezeStatus);
+        }
         log(Log.INFO, TAG, "Installed " + installed.size() + "/" + FcmPolicy.HOOK_IDS.size()
                 + " hooks " + installed);
         return installed;

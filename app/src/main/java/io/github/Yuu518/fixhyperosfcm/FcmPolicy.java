@@ -19,6 +19,11 @@ final class FcmPolicy {
     static final String ID_PRE_START = "fcm.preStart";
     static final String ID_COLD_BROADCAST = "fcm.coldBroadcast";
     static final String ID_AUTO_START = "fcm.autoStart";
+    static final String ID_PUSH_DISPATCH = "fcm.pushDispatch";
+    static final String ID_FREEZE_TIME = "fcm.freezeTime";
+    static final String ID_DELAYED_FREEZE = "fcm.delayedFreeze";
+    static final String ID_FREEZE_CONDITION = "fcm.freezeCondition";
+    static final String ID_FREEZE_STATUS = "fcm.freezeStatus";
 
     static final List<String> HOOK_IDS = List.of(
             ID_ALLOW_BROADCAST,
@@ -31,7 +36,12 @@ final class FcmPolicy {
             ID_SWIPE_CLEAN,
             ID_PRE_START,
             ID_COLD_BROADCAST,
-            ID_AUTO_START);
+            ID_AUTO_START,
+            ID_PUSH_DISPATCH,
+            ID_FREEZE_TIME,
+            ID_DELAYED_FREEZE,
+            ID_FREEZE_CONDITION,
+            ID_FREEZE_STATUS);
 
     static final String GMS_PACKAGE = "com.google.android.gms";
     static final String PUSH_ACTION = "com.google.android.c2dm.intent.RECEIVE";
