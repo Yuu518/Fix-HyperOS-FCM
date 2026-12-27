@@ -20,6 +20,8 @@ final class FcmPolicy {
     static final String ID_COLD_BROADCAST = "fcm.coldBroadcast";
     static final String ID_AUTO_START = "fcm.autoStart";
     static final String ID_PUSH_DISPATCH = "fcm.pushDispatch";
+    static final String ID_REMOVE_UID = "fcm.removeUid";
+    static final String ID_REMOVE_APP_ID = "fcm.removeAppId";
     static final String ID_FREEZE_TIME = "fcm.freezeTime";
     static final String ID_DELAYED_FREEZE = "fcm.delayedFreeze";
     static final String ID_FREEZE_CONDITION = "fcm.freezeCondition";
@@ -42,6 +44,8 @@ final class FcmPolicy {
             ID_COLD_BROADCAST,
             ID_AUTO_START,
             ID_PUSH_DISPATCH,
+            ID_REMOVE_UID,
+            ID_REMOVE_APP_ID,
             ID_FREEZE_TIME,
             ID_DELAYED_FREEZE,
             ID_FREEZE_CONDITION,
@@ -57,6 +61,7 @@ final class FcmPolicy {
     static final String MESSAGING_EVENT = "com.google.firebase.MESSAGING_EVENT";
     static final int SWIPE_POLICY = 7;
     static final int PUSH_MESSAGING = 101;
+    static final int PUSH_MESSAGING_OVER_QUOTA = 102;
     private static final int PER_USER_RANGE = 100_000;
 
     private static final Set<String> GCM_CONNECTION_ACTIONS = Set.of(
@@ -82,6 +87,10 @@ final class FcmPolicy {
 
     static boolean isGmsPackage(String packageName) {
         return GMS_PACKAGE.equals(packageName);
+    }
+
+    static boolean matchesAppId(int uid, int appId) {
+        return uid >= 0 && uid % PER_USER_RANGE == appId;
     }
 
     static boolean isSwipeClean(int policy, String reason, boolean allowForceStop, String source) {

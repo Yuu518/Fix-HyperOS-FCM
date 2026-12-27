@@ -138,7 +138,11 @@ public final class MainHook extends XposedModule {
             attempt(installed, FcmPolicy.ID_SERVICE_IDLE, service::installIdle);
         }
         FreezeHook freeze = new FreezeHook(this, loader);
-        attempt(installed, FcmPolicy.ID_PUSH_DISPATCH, freeze::installDispatch);
+        attempt(installed, FcmPolicy.ID_REMOVE_UID, freeze::installRemoveUid);
+        attempt(installed, FcmPolicy.ID_REMOVE_APP_ID, freeze::installRemoveAppId);
+        boolean trackRemovals = installed.contains(FcmPolicy.ID_REMOVE_UID)
+                && installed.contains(FcmPolicy.ID_REMOVE_APP_ID);
+        attempt(installed, FcmPolicy.ID_PUSH_DISPATCH, () -> freeze.installDispatch(trackRemovals));
         if (installed.contains(FcmPolicy.ID_PUSH_DISPATCH)) {
             attempt(installed, FcmPolicy.ID_FREEZE_TIME, freeze::installFreezeTime);
             if (installed.contains(FcmPolicy.ID_FREEZE_TIME)) {

@@ -57,11 +57,20 @@ final class FreezeHook {
         final Field code = field(item, "mReasonCode");
         final Field sender = field(item, "mCallingUid");
         final Field reason = field(item, "mReason");
+        final Field duration;
 
-        Access() throws ReflectiveOperationException {
+        Access(boolean trackRemovals) throws ReflectiveOperationException {
             uid.setAccessible(true);
             killed.setAccessible(true);
             killedByAm.setAccessible(true);
+            Field length = null;
+            if (trackRemovals) {
+                try {
+                    length = field(item, "mDuration");
+                } catch (NoSuchFieldException | SecurityException ignored) {
+                }
+            }
+            duration = length;
         }
 
         boolean live(FreezePolicy.Window window, Object target) throws ReflectiveOperationException {
@@ -77,10 +86,23 @@ final class FreezeHook {
                     sequence.getLong(target), dead);
         }
 
-        boolean active(FreezePolicy.Window window, Pair<?, ?> grant, long now) throws IllegalAccessException {
-            return grant != null && grant.first instanceof Long expiry && item.isInstance(grant.second)
-                    && window.active(code.getInt(grant.second), sender.getInt(grant.second),
-                            (String) reason.get(grant.second), expiry, now);
+        boolean matchesPush(FreezePolicy.Window window, Pair<?, ?> grant, long now) throws IllegalAccessException {
+            return window.matchesPush(code.getInt(grant.second), sender.getInt(grant.second),
+                    (String) reason.get(grant.second), (long) grant.first, now);
+        }
+
+        long protectedUntil(FreezePolicy.Window window, Pair<?, ?> grant, long now) throws IllegalAccessException {
+            if (grant == null || !(grant.first instanceof Long expiry) || !item.isInstance(grant.second)) {
+                return 0;
+            }
+            if (matchesPush(window, grant, now)) {
+                return Math.min(window.expiry(), expiry);
+            }
+            if (duration != null && window.overlaps(code.getInt(grant.second), sender.getInt(grant.second),
+                    duration.getLong(grant.second), expiry, now)) {
+                return window.expiry();
+            }
+            return 0;
         }
     }
 
@@ -111,8 +133,34 @@ final class FreezeHook {
         module.hook(method).setId(id).setPriority(XposedInterface.PRIORITY_LOWEST).intercept(hooker);
     }
 
-    void installDispatch() throws ReflectiveOperationException {
-        access = new Access();
+    void installRemoveUid() throws ReflectiveOperationException {
+        Method remove = method(type(AM + "FgsTempAllowList"), "removeUid", int.class);
+        intercept(FcmPolicy.ID_REMOVE_UID, remove, chain -> {
+            int uid = (int) chain.getArg(0);
+            Delivery delivery = deliveries.get(uid);
+            if (delivery != null && delivery.allowlist() == chain.getThisObject()) {
+                deliveries.remove(uid, delivery);
+            }
+            return chain.proceed();
+        });
+    }
+
+    void installRemoveAppId() throws ReflectiveOperationException {
+        Method remove = method(type(AM + "FgsTempAllowList"), "removeAppId", int.class);
+        intercept(FcmPolicy.ID_REMOVE_APP_ID, remove, chain -> {
+            Object allowlist = chain.getThisObject();
+            int appId = (int) chain.getArg(0);
+            deliveries.forEach((uid, delivery) -> {
+                if (delivery.allowlist() == allowlist && FcmPolicy.matchesAppId(uid, appId)) {
+                    deliveries.remove(uid, delivery);
+                }
+            });
+            return chain.proceed();
+        });
+    }
+
+    void installDispatch(boolean trackRemovals) throws ReflectiveOperationException {
+        access = new Access(trackRemovals);
         Method dispatch = method(type(AM + "BroadcastQueueImpl"), "dispatchReceivers",
                 access.queue, access.record, int.class, Intent.class);
         intercept(FcmPolicy.ID_PUSH_DISPATCH, dispatch, chain -> {
@@ -146,14 +194,14 @@ final class FreezeHook {
         Object allowlist = access.allowlist.get(manager);
         int uid = info.activityInfo.applicationInfo.uid;
         Pair<?, ?> grant = (Pair<?, ?>) access.get.invoke(allowlist, uid);
-        if (grant == null || !(grant.first instanceof Long expiry)) {
+        if (grant == null || !(grant.first instanceof Long expiry) || !access.item.isInstance(grant.second)) {
             return;
         }
         String name = info.activityInfo.packageName;
-        FreezePolicy.Window window = new FreezePolicy.Window(name, uid, caller, (String) access.tag.invoke(record),
-                access.pid.getInt(process), access.sequence.getLong(process), expiry);
         long now = SystemClock.uptimeMillis();
-        if (!access.active(window, grant, now) || !access.live(window, process)) {
+        FreezePolicy.Window window = new FreezePolicy.Window(name, uid, caller, (String) access.tag.invoke(record),
+                access.pid.getInt(process), access.sequence.getLong(process), now, expiry);
+        if (!access.matchesPush(window, grant, now) || !access.live(window, process)) {
             return;
         }
         if (!ColdStartHook.isPushTarget((Context) access.context.get(manager), name, uid, caller)) {
@@ -168,8 +216,9 @@ final class FreezeHook {
         try {
             if (window.expiry() > SystemClock.uptimeMillis() && access.live(window, delivery.process().get())) {
                 Pair<?, ?> grant = (Pair<?, ?>) access.get.invoke(delivery.allowlist(), window.uid());
-                if (access.active(window, grant, SystemClock.uptimeMillis())) {
-                    return Math.min(window.expiry(), (long) grant.first);
+                long until = access.protectedUntil(window, grant, SystemClock.uptimeMillis());
+                if (until > 0 && deliveries.get(window.uid()) == delivery) {
+                    return until;
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
@@ -200,7 +249,11 @@ final class FreezeHook {
             if (scope != null && result instanceof Long original) {
                 try {
                     Object target = chain.getThisObject();
-                    return scope.adjust(uid.getInt(target), (String) name.get(target), original);
+                    int targetUid = uid.getInt(target);
+                    Delivery delivery = deliveries.get(targetUid);
+                    if (delivery != null && scope.belongsTo(delivery.window())) {
+                        return scope.adjust(targetUid, (String) name.get(target), original);
+                    }
                 } catch (IllegalAccessException | RuntimeException | LinkageError ignored) {
                 }
             }
