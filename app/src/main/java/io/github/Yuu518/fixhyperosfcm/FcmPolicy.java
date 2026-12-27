@@ -14,7 +14,9 @@ final class FcmPolicy {
     static final String ID_GMS_NET_STATUS = "greeze.gmsNetStatus";
     static final String ID_DEFER_BROADCAST = "greeze.deferBroadcast";
     static final String ID_POWER_WHITE_LIST = "greeze.powerWhiteList";
+    static final String ID_SWIPE_SCOPE = "fcm.swipeScope";
     static final String ID_SWIPE_CLEAN = "fcm.swipeClean";
+    static final String ID_PRE_START = "fcm.preStart";
     static final String ID_COLD_BROADCAST = "fcm.coldBroadcast";
     static final String ID_AUTO_START = "fcm.autoStart";
 
@@ -25,7 +27,9 @@ final class FcmPolicy {
             ID_GMS_NET_STATUS,
             ID_DEFER_BROADCAST,
             ID_POWER_WHITE_LIST,
+            ID_SWIPE_SCOPE,
             ID_SWIPE_CLEAN,
+            ID_PRE_START,
             ID_COLD_BROADCAST,
             ID_AUTO_START);
 
@@ -33,6 +37,8 @@ final class FcmPolicy {
     static final String PUSH_ACTION = "com.google.android.c2dm.intent.RECEIVE";
     static final String SEND_PERMISSION = "com.google.android.c2dm.permission.SEND";
     static final String MESSAGING_EVENT = "com.google.firebase.MESSAGING_EVENT";
+    static final int SWIPE_POLICY = 7;
+    private static final int PER_USER_RANGE = 100_000;
 
     private static final Set<String> GCM_CONNECTION_ACTIONS = Set.of(
             "com.google.android.intent.action.GCM_RECONNECT",
@@ -60,8 +66,26 @@ final class FcmPolicy {
     }
 
     static boolean isSwipeClean(int policy, String reason, boolean allowForceStop, String source) {
-        return allowForceStop && policy == 7 && "SwipeUpClean".equals(reason)
+        return allowForceStop && policy == SWIPE_POLICY && "SwipeUpClean".equals(reason)
                 && "ProcessSceneCleaner".equals(source);
+    }
+
+    record SwipeTarget(String packageName, int uid, List<?> isolatedPids) {
+        boolean matches(String name, int ownerUid, int processUid, boolean isolated, int pid) {
+            if (!packageName.equals(name) || uid != ownerUid || processUid < 0
+                    || processUid / PER_USER_RANGE != uid / PER_USER_RANGE) {
+                return false;
+            }
+            return isolated ? processUid != uid && pid > 0 && isolatedPids.contains(pid) : processUid == uid;
+        }
+    }
+
+    static String solePackage(String[] packages) {
+        return packages != null && packages.length == 1 ? packages[0] : null;
+    }
+
+    static boolean skipPreStart(String process, String mainProcess, boolean autoStart) {
+        return !autoStart && process != null && !process.isEmpty() && process.equals(mainProcess);
     }
 
     static boolean isPushReceiver(boolean enabled, boolean exported, String permission) {
@@ -78,7 +102,7 @@ final class FcmPolicy {
                                   int userId, int callerUid, int receiverUid) {
         return isGmsPackage(caller) && target != null && !target.isEmpty() && target.equals(receiver)
                 && userId >= 0 && callerUid >= 0 && receiverUid >= 0 && callerUid != receiverUid
-                && callerUid / 100_000 == userId && receiverUid / 100_000 == userId;
+                && callerUid / PER_USER_RANGE == userId && receiverUid / PER_USER_RANGE == userId;
     }
 
     static Set<String> staleIds(Collection<String> oldIds, Collection<String> installedIds) {

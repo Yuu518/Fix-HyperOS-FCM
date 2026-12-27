@@ -13,6 +13,7 @@ import android.os.UserHandle;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedInterface.Chain;
@@ -25,7 +26,11 @@ final class ColdStartHook {
 
     private final MainHook module;
     private final ClassLoader loader;
+    private final ThreadLocal<Swipe> swipe = new ThreadLocal<>();
     private final ThreadLocal<Delivery> current = new ThreadLocal<>();
+
+    private record Swipe(Object scene, FcmPolicy.SwipeTarget target) {
+    }
 
     private record Delivery(Object stub, Intent intent, ResolveInfo receiver, int callerUid) {
         boolean matches(Chain chain) {
@@ -54,17 +59,93 @@ final class ColdStartHook {
         module.hook(method).setId(id).setPriority(XposedInterface.PRIORITY_LOWEST).intercept(hooker);
     }
 
+    private static <T> Object proceedScoped(Chain chain, ThreadLocal<T> scope, T value) throws Throwable {
+        T previous = scope.get();
+        if (previous == null && value == null) {
+            return chain.proceed();
+        }
+        scope.set(value);
+        try {
+            return chain.proceed();
+        } finally {
+            if (previous == null) {
+                scope.remove();
+            } else {
+                scope.set(previous);
+            }
+        }
+    }
+
+    void installSwipeScope() throws ReflectiveOperationException {
+        Class<?> scene = type("ProcessSceneCleaner");
+        Class<?> config = Class.forName("miui.process.ProcessConfig", false, loader);
+        Method policy = config.getMethod("getPolicy");
+        Method name = config.getMethod("getKillingPackage");
+        Method user = config.getMethod("getUserId");
+        Field context = field(scene, "mContext");
+        Method handle = scene.getDeclaredMethod("handleSwipeKill", config);
+        intercept(FcmPolicy.ID_SWIPE_SCOPE, handle, chain -> {
+            Object cleaner = chain.getThisObject();
+            Object request = chain.getArg(0);
+            Swipe scope = null;
+            try {
+                if ((int) policy.invoke(request) == FcmPolicy.SWIPE_POLICY) {
+                    scope = resolveSwipe(cleaner, (Context) context.get(cleaner),
+                            (String) name.invoke(request), (int) user.invoke(request));
+                }
+            } catch (ReflectiveOperationException | PackageManager.NameNotFoundException
+                     | RuntimeException | LinkageError ignored) {
+            }
+            return proceedScoped(chain, swipe, scope);
+        });
+    }
+
+    private Swipe resolveSwipe(Object scene, Context context, String name, int userId)
+            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
+        if (name == null || name.isEmpty() || userId < 0) {
+            return null;
+        }
+        UserHandle user = (UserHandle) UserHandle.class.getDeclaredMethod("of", int.class).invoke(null, userId);
+        PackageManager pm = packages(context, user);
+        ApplicationInfo app = pm.getApplicationInfo(name, APP);
+        if (!name.equals(app.packageName) || !user.equals(UserHandle.getUserHandleForUid(app.uid))
+                || !name.equals(FcmPolicy.solePackage(pm.getPackagesForUid(app.uid))) || !eligible(pm, app, null)) {
+            return null;
+        }
+        return new Swipe(scene, new FcmPolicy.SwipeTarget(name, app.uid, isolatedPids(app.uid)));
+    }
+
+    private List<?> isolatedPids(int uid) {
+        try {
+            Class<?> services = Class.forName("com.android.server.LocalServices", false, loader);
+            Class<?> manager = Class.forName("android.app.ActivityManagerInternal", false, loader);
+            Object am = services.getMethod("getService", Class.class).invoke(null, manager);
+            Object pids = manager.getMethod("getIsolatedProcesses", int.class).invoke(am, uid);
+            if (pids instanceof List<?> list) {
+                return List.copyOf(list);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        return List.of();
+    }
+
     void installSwipeClean() throws ReflectiveOperationException {
         Class<?> process = type("ProcessRecord");
-        Class<?> scene = type("ProcessSceneCleaner");
         Field info = field(process, "info");
         Field uid = process.getField("uid");
         uid.setAccessible(true);
+        Field isolated = process.getField("isolated");
+        isolated.setAccessible(true);
+        Field sandbox = process.getField("isSdkSandbox");
+        sandbox.setAccessible(true);
+        Method pid = process.getDeclaredMethod("getPid");
+        pid.setAccessible(true);
         Method kill = type("ProcessCleanerBase").getDeclaredMethod("killOnce", process, int.class,
                 String.class, boolean.class, type("ProcessManagerService"), String.class,
                 Handler.class, Context.class);
         intercept(FcmPolicy.ID_SWIPE_CLEAN, kill, chain -> {
-            if (!scene.isInstance(chain.getThisObject()) || !FcmPolicy.isSwipeClean(
+            Swipe active = swipe.get();
+            if (active == null || active.scene() != chain.getThisObject() || !FcmPolicy.isSwipeClean(
                     (int) chain.getArg(1), (String) chain.getArg(2),
                     (boolean) chain.getArg(3), (String) chain.getArg(5))) {
                 return chain.proceed();
@@ -73,10 +154,11 @@ final class ColdStartHook {
             boolean protect;
             try {
                 ApplicationInfo app = (ApplicationInfo) info.get(processRecord);
-                protect = app != null && app.uid == uid.getInt(processRecord)
-                        && eligible((Context) chain.getArg(7), app, null);
-            } catch (ReflectiveOperationException | PackageManager.NameNotFoundException
-                     | RuntimeException | LinkageError ignored) {
+                boolean isIsolated = isolated.getBoolean(processRecord);
+                protect = app != null && !sandbox.getBoolean(processRecord) && active.target().matches(
+                        app.packageName, app.uid, uid.getInt(processRecord), isIsolated,
+                        isIsolated ? (int) pid.invoke(processRecord) : 0);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 protect = false;
             }
             if (!protect) {
@@ -85,6 +167,45 @@ final class ColdStartHook {
             Object[] args = chain.getArgs().toArray();
             args[3] = false;
             return chain.proceed(args);
+        });
+    }
+
+    void installPreStart() throws ReflectiveOperationException {
+        Class<?> feedback = type("PreStartFeedbackImpl");
+        Field context = field(feedback, "mContext");
+        Field appOps = field(feedback, "mAppOps");
+        Method autoStart = feedback.getDeclaredMethod("isAutoStart", String.class, int.class);
+        autoStart.setAccessible(true);
+        Method allowed = feedback.getDeclaredMethod("isAllowedPreStartProcess", String.class, int.class);
+        intercept(FcmPolicy.ID_PRE_START, allowed, chain -> {
+            Object result = chain.proceed();
+            if (!Boolean.TRUE.equals(result)) {
+                return result;
+            }
+            try {
+                Object service = chain.getThisObject();
+                int uid = (int) chain.getArg(1);
+                if (uid < 0 || appOps.get(service) == null) {
+                    return result;
+                }
+                PackageManager pm = packages((Context) context.get(service), UserHandle.getUserHandleForUid(uid));
+                String name = FcmPolicy.solePackage(pm.getPackagesForUid(uid));
+                if (name == null) {
+                    return result;
+                }
+                ApplicationInfo app = pm.getApplicationInfo(name, APP);
+                if (app.uid != uid || !name.equals(app.packageName) || !FcmPolicy.isAvailable(app.enabled, app.flags)) {
+                    return result;
+                }
+                boolean enabled = (boolean) autoStart.invoke(service, name, uid);
+                if (FcmPolicy.skipPreStart((String) chain.getArg(0), app.processName, enabled)
+                        && eligible(pm, app, null)) {
+                    return Boolean.FALSE;
+                }
+            } catch (ReflectiveOperationException | PackageManager.NameNotFoundException
+                     | RuntimeException | LinkageError ignored) {
+            }
+            return result;
         });
     }
 
@@ -107,20 +228,7 @@ final class ColdStartHook {
                 }
             } catch (IllegalAccessException | RuntimeException | LinkageError ignored) {
             }
-            Delivery previous = current.get();
-            if (previous == null && delivery == null) {
-                return chain.proceed();
-            }
-            current.set(delivery);
-            try {
-                return chain.proceed();
-            } finally {
-                if (previous == null) {
-                    current.remove();
-                } else {
-                    current.set(previous);
-                }
-            }
+            return proceedScoped(chain, current, delivery);
         });
     }
 
@@ -151,7 +259,8 @@ final class ColdStartHook {
             }
             try {
                 ApplicationInfo app = delivery.receiver().activityInfo.applicationInfo;
-                if (eligible((Context) context.get(chain.getThisObject()), app, delivery)) {
+                Context system = (Context) context.get(chain.getThisObject());
+                if (eligible(packages(system, UserHandle.getUserHandleForUid(app.uid)), app, delivery)) {
                     return Boolean.TRUE;
                 }
             } catch (ReflectiveOperationException | PackageManager.NameNotFoundException
@@ -161,17 +270,20 @@ final class ColdStartHook {
         });
     }
 
-    private static boolean eligible(Context context, ApplicationInfo app, Delivery delivery)
-            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
-        if (app == null || app.packageName == null || app.uid < 0) {
-            return false;
-        }
-        UserHandle user = UserHandle.getUserHandleForUid(app.uid);
+    private static PackageManager packages(Context context, UserHandle user) throws ReflectiveOperationException {
         if (!user.equals(android.os.Process.myUserHandle())) {
             Method asUser = Context.class.getDeclaredMethod("createContextAsUser", UserHandle.class, int.class);
             context = (Context) asUser.invoke(context, user, 0);
         }
-        PackageManager pm = context.getPackageManager();
+        return context.getPackageManager();
+    }
+
+    private static boolean eligible(PackageManager pm, ApplicationInfo app, Delivery delivery)
+            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
+        if (app == null || app.packageName == null || app.uid < 0
+                || !FcmPolicy.isAvailable(app.enabled, app.flags)) {
+            return false;
+        }
         String name = app.packageName;
         String receiver = null;
         if (delivery != null) {
@@ -187,7 +299,7 @@ final class ColdStartHook {
                 || !hasReceiver(pm, app, receiver) || !hasService(pm, app)) {
             return false;
         }
-        ApplicationInfo fresh = pm.getApplicationInfo(name, APP);
+        ApplicationInfo fresh = delivery == null ? app : pm.getApplicationInfo(name, APP);
         return fresh.uid == app.uid && FcmPolicy.isAvailable(fresh.enabled, fresh.flags)
                 && Boolean.FALSE.equals(ApplicationInfo.class.getDeclaredMethod("isNotLaunched").invoke(fresh));
     }

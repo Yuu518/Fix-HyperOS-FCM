@@ -2,6 +2,7 @@ package io.github.Yuu518.fixhyperosfcm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import android.content.pm.ApplicationInfo;
@@ -27,6 +28,40 @@ class FcmPolicyTest {
         assertFalse(FcmPolicy.isSwipeClean(7, "ForceClean", true, "ProcessSceneCleaner"));
         assertFalse(FcmPolicy.isSwipeClean(7, "SwipeUpClean", true, "ProcessManagerService"));
         assertFalse(FcmPolicy.isSwipeClean(7, null, true, null));
+    }
+
+    @Test
+    void swipeProtectsTheOwnerAndItsIsolatedWorkersInEitherOrder() {
+        FcmPolicy.SwipeTarget target = new FcmPolicy.SwipeTarget("app", 10330, List.of(14108, 14109));
+        assertTrue(target.matches("app", 10330, 90000, true, 14108));
+        assertTrue(target.matches("app", 10330, 10330, false, 11863));
+        assertTrue(target.matches("app", 10330, 10330, false, 11864));
+        assertTrue(target.matches("app", 10330, 90001, true, 14109));
+    }
+
+    @Test
+    void swipeRejectsForeignPackagesUsersAndUnverifiedIsolatedProcesses() {
+        FcmPolicy.SwipeTarget target = new FcmPolicy.SwipeTarget("app", 10330, List.of(14108));
+        assertFalse(target.matches("other", 10330, 10330, false, 11863));
+        assertFalse(target.matches("app", 10331, 90000, true, 14108));
+        assertFalse(target.matches("app", 10330, 190000, true, 14108));
+        assertFalse(target.matches("app", 10330, 90000, false, 14108));
+        assertFalse(target.matches("app", 10330, 90000, true, 14110));
+        assertFalse(target.matches("app", 10330, 90000, true, 0));
+        assertFalse(target.matches("app", 10330, 10330, true, 14108));
+        assertFalse(target.matches("app", 10330, -1, true, 14108));
+    }
+
+    @Test
+    void preStartRequiresAnUnambiguousOwnerAndTheDefaultProcess() {
+        assertEquals("app", FcmPolicy.solePackage(new String[]{"app"}));
+        assertNull(FcmPolicy.solePackage(new String[]{"app", "other"}));
+        assertNull(FcmPolicy.solePackage(new String[0]));
+        assertNull(FcmPolicy.solePackage(null));
+        assertTrue(FcmPolicy.skipPreStart("app", "app", false));
+        assertFalse(FcmPolicy.skipPreStart("app", "app", true));
+        assertFalse(FcmPolicy.skipPreStart("app:worker", "app", false));
+        assertFalse(FcmPolicy.skipPreStart(null, null, false));
     }
 
     @Test
