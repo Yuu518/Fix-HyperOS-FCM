@@ -24,6 +24,10 @@ final class FcmPolicy {
     static final String ID_DELAYED_FREEZE = "fcm.delayedFreeze";
     static final String ID_FREEZE_CONDITION = "fcm.freezeCondition";
     static final String ID_FREEZE_STATUS = "fcm.freezeStatus";
+    static final String ID_SERVICE_START = "fcm.serviceStart";
+    static final String ID_SERVICE_MODE = "fcm.serviceMode";
+    static final String ID_SERVICE_IDLE = "fcm.serviceIdle";
+    static final String ID_SERVICE_PENDING = "fcm.servicePending";
 
     static final List<String> HOOK_IDS = List.of(
             ID_ALLOW_BROADCAST,
@@ -41,13 +45,18 @@ final class FcmPolicy {
             ID_FREEZE_TIME,
             ID_DELAYED_FREEZE,
             ID_FREEZE_CONDITION,
-            ID_FREEZE_STATUS);
+            ID_FREEZE_STATUS,
+            ID_SERVICE_START,
+            ID_SERVICE_MODE,
+            ID_SERVICE_IDLE,
+            ID_SERVICE_PENDING);
 
     static final String GMS_PACKAGE = "com.google.android.gms";
     static final String PUSH_ACTION = "com.google.android.c2dm.intent.RECEIVE";
     static final String SEND_PERMISSION = "com.google.android.c2dm.permission.SEND";
     static final String MESSAGING_EVENT = "com.google.firebase.MESSAGING_EVENT";
     static final int SWIPE_POLICY = 7;
+    static final int PUSH_MESSAGING = 101;
     private static final int PER_USER_RANGE = 100_000;
 
     private static final Set<String> GCM_CONNECTION_ACTIONS = Set.of(

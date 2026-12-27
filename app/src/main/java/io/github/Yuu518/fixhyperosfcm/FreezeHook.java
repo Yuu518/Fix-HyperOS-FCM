@@ -6,7 +6,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.SystemClock;
-import android.os.UserHandle;
 import android.util.Pair;
 
 import java.lang.ref.WeakReference;
@@ -21,7 +20,6 @@ import io.github.libxposed.api.XposedInterface.Chain;
 final class FreezeHook {
     private static final String AM = "com.android.server.am.";
     private static final String GREEZE = "com.miui.server.greeze.";
-    private static final PackageManager.ApplicationInfoFlags APP = PackageManager.ApplicationInfoFlags.of(0);
 
     private final MainHook module;
     private final ClassLoader loader;
@@ -158,12 +156,7 @@ final class FreezeHook {
         if (!access.active(window, grant, now) || !access.live(window, process)) {
             return;
         }
-        PackageManager pm = ColdStartHook.packages((Context) access.context.get(manager),
-                UserHandle.getUserHandleForUid(uid));
-        ApplicationInfo app = pm.getApplicationInfo(name, APP);
-        if (uid != app.uid || !name.equals(app.packageName) || !FcmPolicy.isAvailable(app.enabled, app.flags)
-                || !name.equals(FcmPolicy.solePackage(pm.getPackagesForUid(uid)))
-                || !ColdStartHook.isGmsSender(pm, caller)) {
+        if (!ColdStartHook.isPushTarget((Context) access.context.get(manager), name, uid, caller)) {
             return;
         }
         deliveries.values().removeIf(entry -> entry.window().expiry() <= now || entry.process().get() == null);

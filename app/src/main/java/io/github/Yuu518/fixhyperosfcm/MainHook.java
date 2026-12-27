@@ -130,6 +130,13 @@ public final class MainHook extends XposedModule {
         attempt(installed, FcmPolicy.ID_PRE_START, coldStart::installPreStart);
         attempt(installed, FcmPolicy.ID_COLD_BROADCAST, coldStart::installColdBroadcast);
         attempt(installed, FcmPolicy.ID_AUTO_START, coldStart::installAutoStart);
+        ServiceStartHook service = new ServiceStartHook(this, loader);
+        attempt(installed, FcmPolicy.ID_SERVICE_START, service::installStart);
+        if (installed.contains(FcmPolicy.ID_SERVICE_START)) {
+            attempt(installed, FcmPolicy.ID_SERVICE_MODE, service::installMode);
+            attempt(installed, FcmPolicy.ID_SERVICE_PENDING, service::installPending);
+            attempt(installed, FcmPolicy.ID_SERVICE_IDLE, service::installIdle);
+        }
         FreezeHook freeze = new FreezeHook(this, loader);
         attempt(installed, FcmPolicy.ID_PUSH_DISPATCH, freeze::installDispatch);
         if (installed.contains(FcmPolicy.ID_PUSH_DISPATCH)) {

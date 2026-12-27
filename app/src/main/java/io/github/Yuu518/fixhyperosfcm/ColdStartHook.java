@@ -272,7 +272,7 @@ final class ColdStartHook {
         });
     }
 
-    static PackageManager packages(Context context, UserHandle user) throws ReflectiveOperationException {
+    private static PackageManager packages(Context context, UserHandle user) throws ReflectiveOperationException {
         if (!user.equals(android.os.Process.myUserHandle())) {
             Method asUser = Context.class.getDeclaredMethod("createContextAsUser", UserHandle.class, int.class);
             context = (Context) asUser.invoke(context, user, 0);
@@ -305,7 +305,15 @@ final class ColdStartHook {
                 && Boolean.FALSE.equals(ApplicationInfo.class.getDeclaredMethod("isNotLaunched").invoke(fresh));
     }
 
-    static boolean isGmsSender(PackageManager pm, int uid) throws PackageManager.NameNotFoundException {
+    static boolean isPushTarget(Context context, String name, int uid, int caller)
+            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
+        PackageManager pm = packages(context, UserHandle.getUserHandleForUid(uid));
+        ApplicationInfo app = pm.getApplicationInfo(name, APP);
+        return app.uid == uid && name.equals(app.packageName) && FcmPolicy.isAvailable(app.enabled, app.flags)
+                && name.equals(FcmPolicy.solePackage(pm.getPackagesForUid(uid))) && isGmsSender(pm, caller);
+    }
+
+    private static boolean isGmsSender(PackageManager pm, int uid) throws PackageManager.NameNotFoundException {
         return pm.getPackageUid(FcmPolicy.GMS_PACKAGE, 0) == uid
                 && granted(pm, FcmPolicy.GMS_PACKAGE, FcmPolicy.SEND_PERMISSION);
     }

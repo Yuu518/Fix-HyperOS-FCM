@@ -1,14 +1,12 @@
 package io.github.Yuu518.fixhyperosfcm;
 
 final class FreezePolicy {
-    private static final int PUSH_MESSAGING = 101;
-
     private FreezePolicy() {
     }
 
     record Window(String packageName, int uid, int callerUid, String reason, int pid, long startSeq, long expiry) {
         boolean active(int code, int caller, String tag, long until, long now) {
-            return code == PUSH_MESSAGING && callerUid == caller && reason != null && reason.equals(tag)
+            return code == FcmPolicy.PUSH_MESSAGING && callerUid == caller && reason != null && reason.equals(tag)
                     && now < expiry && now < until;
         }
 
