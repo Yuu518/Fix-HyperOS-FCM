@@ -12,6 +12,10 @@ final class NotificationPolicy {
     }
 
     record Retained(Source source, String channel) {
+        Retained confirm(Identity current, String currentChannel, Identity next, String nextChannel) {
+            return source.channel().equals(currentChannel) && source.identity().equals(current)
+                    && channel.equals(nextChannel) && source.identity().equals(next) ? this : null;
+        }
     }
 
     private NotificationPolicy() {
@@ -23,15 +27,19 @@ final class NotificationPolicy {
                 && !userConfigured && allowed && !ambient;
     }
 
-    static Retained retain(Source source, Retained previous, Identity identity, String channel) {
-        if (previous != null && !previous.channel().equals(channel)) {
-            return null;
-        }
-        if (source == null || !source.identity().equals(identity) || source.channel() == null
-                || channel == null || source.channel().equals(channel)) {
+    static Retained pending(Source source, String channel) {
+        if (source == null || source.channel() == null || channel == null || source.channel().equals(channel)) {
             return null;
         }
         return new Retained(source, channel);
+    }
+
+    static Retained retain(Source source, Retained previous, Identity identity, String channel) {
+        if (source == null || !source.identity().equals(identity)
+                || previous != null && !previous.channel().equals(channel)) {
+            return null;
+        }
+        return pending(source, channel);
     }
 
     static boolean ready(boolean alerted, boolean seen, boolean hasSummary, boolean summaryAlerted) {

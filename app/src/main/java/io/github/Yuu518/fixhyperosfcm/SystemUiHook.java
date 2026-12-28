@@ -8,6 +8,7 @@ import android.service.notification.StatusBarNotification;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +26,7 @@ final class SystemUiHook {
     private final MainHook module;
     private final ClassLoader loader;
     private final Set<String> installed = new LinkedHashSet<>();
+    private final Map<String, NotificationPolicy.Retained> pending = new HashMap<>();
     private final Map<String, NotificationPolicy.Retained> retained = new ConcurrentHashMap<>();
     private volatile boolean enabled;
 
@@ -78,28 +80,60 @@ final class SystemUiHook {
         intercept("post", collection.getDeclaredMethod("postNotification",
                 Ranking.class, StatusBarNotification.class), this::post);
         intercept("remove", collection.getDeclaredMethod("tryRemoveNotification", entry), chain -> {
-            retained.remove(key.get(chain.getArg(0)));
+            clear((String) key.get(chain.getArg(0)));
             return chain.proceed();
         });
-        intercept("ranking", entry.getDeclaredMethod("setRanking", Ranking.class), chain -> {
-            if (!retained.isEmpty()) {
-                String id = (String) key.get(chain.getThisObject());
-                NotificationPolicy.Retained state = retained.get(id);
-                if (state != null && !quiet((Ranking) chain.getArg(0), state.channel())) {
-                    retained.remove(id);
-                }
-            }
-            return chain.proceed();
-        });
+        intercept("ranking", entry.getDeclaredMethod("setRanking", Ranking.class), this::updateRanking);
         installIcons();
         new KeyguardHook(this).install();
         enabled = true;
         return installed;
     }
 
+    private void clear(String id) {
+        pending.remove(id);
+        retained.remove(id);
+    }
+
+    private Object updateRanking(Chain chain) throws Throwable {
+        Ranking next = (Ranking) chain.getArg(0);
+        boolean low = next.getImportance() == NotificationManager.IMPORTANCE_LOW;
+        if (!low && pending.isEmpty() && retained.isEmpty()) {
+            return chain.proceed();
+        }
+        Object item = chain.getThisObject();
+        String id = (String) key.get(item);
+        NotificationPolicy.Retained state = retained.get(id);
+        if (state == null) {
+            state = pending.get(id);
+        }
+        if (state != null) {
+            if (!quiet(next, state.channel())) {
+                clear(id);
+            }
+        } else if (low && next.getChannel() != null) {
+            captureSource(item, id, next);
+        }
+        return chain.proceed();
+    }
+
+    private void captureSource(Object item, String id, Ranking next) throws ReflectiveOperationException {
+        Ranking current = (Ranking) ranking.get(item);
+        if (current == null || current.getImportance() < NotificationManager.IMPORTANCE_DEFAULT || !active(item)) {
+            return;
+        }
+        StatusBarNotification old = (StatusBarNotification) sbn.get(item);
+        String channel = next.getChannel().getId();
+        NotificationPolicy.Retained change = NotificationPolicy.pending(source(old, current, null), channel);
+        if (change != null && quiet(next, channel)) {
+            pending.put(id, change);
+        }
+    }
+
     private Object post(Chain chain) throws Throwable {
         StatusBarNotification next = (StatusBarNotification) chain.getArg(1);
         String id = next.getKey();
+        NotificationPolicy.Retained change = pending.remove(id);
         NotificationPolicy.Retained previous = retained.remove(id);
         Notification notification = next.getNotification();
         Ranking nextRanking = (Ranking) chain.getArg(0);
@@ -112,9 +146,14 @@ final class SystemUiHook {
         NotificationPolicy.Retained state = null;
         if (current != null && active(current)) {
             StatusBarNotification old = (StatusBarNotification) sbn.get(current);
-            Ranking oldRanking = (Ranking) ranking.get(current);
-            NotificationPolicy.Source source = source(old, oldRanking, previous);
-            state = NotificationPolicy.retain(source, previous, identity(notification), notification.getChannelId());
+            if (change != null) {
+                Notification original = old.getNotification();
+                state = change.confirm(identity(original), original.getChannelId(),
+                        identity(notification), notification.getChannelId());
+            } else {
+                NotificationPolicy.Source source = source(old, (Ranking) ranking.get(current), previous);
+                state = NotificationPolicy.retain(source, previous, identity(notification), notification.getChannelId());
+            }
         }
         Object result = chain.proceed();
         if (state != null && entries.get(id) == current && active(current)) {

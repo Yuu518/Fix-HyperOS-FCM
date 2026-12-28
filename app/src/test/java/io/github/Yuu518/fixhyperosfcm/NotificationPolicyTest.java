@@ -25,6 +25,31 @@ class NotificationPolicyTest {
     }
 
     @Test
+    void preservesTheSourceWhenRankingArrivesBeforeTheCoalescedPost() {
+        var source = new NotificationPolicy.Source(PRIVATE, "private", true);
+        var pending = NotificationPolicy.pending(source, "silent");
+        var retained = pending.confirm(PRIVATE, "private", PRIVATE, "silent");
+        assertEquals(new NotificationPolicy.Retained(source, "silent"), retained);
+        assertEquals(retained, NotificationPolicy.retain(source, retained, PRIVATE, "silent"));
+        assertNull(NotificationPolicy.pending(null, "silent"));
+        assertNull(NotificationPolicy.pending(source, "private"));
+        assertNull(NotificationPolicy.pending(source, null));
+    }
+
+    @Test
+    void coalescedPostsMustMatchBothEndsOfThePendingChannelChange() {
+        var source = new NotificationPolicy.Source(PRIVATE, "private", false);
+        var pending = NotificationPolicy.pending(source, "silent");
+        var other = new NotificationPolicy.Identity(null, "another", false);
+        assertNull(pending.confirm(other, "private", PRIVATE, "silent"));
+        assertNull(pending.confirm(PRIVATE, "groups", PRIVATE, "silent"));
+        assertNull(pending.confirm(PRIVATE, "private", other, "silent"));
+        assertNull(pending.confirm(PRIVATE, "private", PRIVATE, "muted"));
+        assertNull(pending.confirm(PRIVATE, "private", SUMMARY, "silent"));
+        assertFalse(pending.confirm(PRIVATE, "private", PRIVATE, "silent").source().keyguard());
+    }
+
+    @Test
     void summaryCannotTransferItsPermissionsToAChildOrAnotherGroup() {
         var source = new NotificationPolicy.Source(SUMMARY, "groups", true);
         var retained = NotificationPolicy.retain(source, null, SUMMARY, "silent");
